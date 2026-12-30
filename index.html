@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>圓形羽化 PNG 產生器</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #121212; color: #f5f5f7; margin: 0; padding: 16px;
+    display: flex; flex-direction: column; align-items: center; min-height: 100vh;
+  }
+  h1 { font-size: 18px; margin: 0 0 14px; font-weight: 600; }
+  .canvas-box {
+    width: 100%; max-width: 340px; aspect-ratio: 1 / 1;
+    border-radius: 16px; overflow: hidden; position: relative;
+    border: 1px solid #333; touch-action: none;
+    -webkit-user-select: none; user-select: none;
+    transition: border-color 0.15s ease;
+    background-image:
+      linear-gradient(45deg, #2a2a2a 25%, transparent 25%),
+      linear-gradient(-45deg, #2a2a2a 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #2a2a2a 75%),
+      linear-gradient(-45deg, transparent 75%, #2a2a2a 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+    background-color: #1e1e1e;
+  }
+  .canvas-box.dragover { border-color: #0a84ff; }
+  canvas { width: 100%; height: 100%; display: block; }
+  canvas.draggable { cursor: grab; }
+  canvas.dragging { cursor: grabbing; }
+  .placeholder {
+    position: absolute; inset: 0; display: flex; align-items: center;
+    justify-content: center; color: #888; font-size: 14px;
+    text-align: center; padding: 16px; cursor: pointer;
+  }
+  .controls {
+    width: 100%; max-width: 340px; margin-top: 16px;
+    background: #1c1c1e; padding: 16px; border-radius: 16px;
+  }
+  .control-group { margin-bottom: 14px; }
+  .control-group:last-child { margin-bottom: 0; }
+  .control-group label {
+    display: flex; justify-content: space-between;
+    font-size: 13px; margin-bottom: 6px; color: #ccc;
+  }
+  input[type="range"] { width: 100%; accent-color: #0a84ff; }
+  .btn-row { display: flex; gap: 10px; margin-top: 16px; width: 100%; max-width: 340px; }
+  button, .file-btn {
+    flex: 1; padding: 13px; border-radius: 12px; border: none;
+    font-family: inherit; font-size: 15px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center;
+    margin: 0; cursor: pointer;
+    transition: background-color 0.2s ease, opacity 0.2s ease;
+  }
+  .file-btn {
+    position: relative; overflow: hidden;
+    background: #2c2c2e; color: #fff;
+  }
+  .file-btn input[type="file"] {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    opacity: 0; cursor: pointer;
+    margin: 0; padding: 0;
+    font-size: 100px;
+  }
+  .copy-btn { background: #0a84ff; color: #fff; }
+  .copy-btn.copied { background: #30d158; color: #fff; }
+  .copy-btn:disabled { background: #3a3a3c; color: #777; cursor: not-allowed; }
+  .toast {
+    position: fixed;
+    top: 20px;
+    left: 50%;
+    transform: translate(-50%, -14px);
+    padding: 10px 20px;
+    border-radius: 999px;
+    background: rgba(48, 209, 88, 0.95);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.22s ease, transform 0.22s ease;
+    z-index: 100;
+    white-space: nowrap;
+  }
+  .toast.error { background: rgba(255, 69, 58, 0.95); }
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+</style>
+</head>
+<body>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<h1>圓形羽化 PNG 產生器</h1>
+
+<div class="canvas-box" id="box">
+  <label class="placeholder" id="placeholder" for="upload">點選此處或下方「選擇照片」</label>
+  <canvas id="canvas"></canvas>
+</div>
+
+<div class="controls">
+  <div class="control-group">
+    <label for="feather"><span>邊緣羽化程度</span><span id="featherVal">25%</span></label>
+    <input type="range" id="feather" min="0" max="60" value="25">
+  </div>
+  <div class="control-group">
+    <label for="scale"><span>圖片縮放比例</span><span id="scaleVal">100%</span></label>
+    <input type="range" id="scale" min="50" max="250" value="100">
+  </div>
+</div>
+
+<div class="btn-row">
+  <div class="file-btn">
+    <span>選擇照片</span>
+    <input type="file" id="upload" accept="image/*" aria-label="選擇照片">
+  </div>
+  <button type="button" class="copy-btn" id="copyBtn" disabled>複製 PNG</button>
+</div>
+
+<script>
+const box = document.getElementById('box');
+const upload = document.getElementById('upload');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const featherInput = document.getElementById('feather');
+const scaleInput = document.getElementById('scale');
+const featherVal = document.getElementById('featherVal');
+const scaleVal = document.getElementById('scaleVal');
+const copyBtn = document.getElementById('copyBtn');
+const placeholder = document.getElementById('placeholder');
+const toast = document.getElementById('toast');
+
+let img = null;
+let currentObjectUrl = null;
+let offsetX = 0, offsetY = 0;
+let activePointerId = null;
+let startX = 0, startY = 0;
+let toastTimer = null;
+let btnResetTimer = null;
+const SIZE = 1000;
+canvas.width = SIZE;
+canvas.height = SIZE;
+
+function showToast(message, isError = false) {
+  toast.textContent = message;
+  toast.classList.toggle('error', isError);
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.remove('show');
+  }, 2000);
+}
+
+function showCopySuccess() {
+  showToast('複製成功');
+  copyBtn.textContent = '複製成功';
+  copyBtn.classList.add('copied');
+  clearTimeout(btnResetTimer);
+  btnResetTimer = setTimeout(() => {
+    copyBtn.textContent = '複製 PNG';
+    copyBtn.classList.remove('copied');
+  }, 2000);
+}
+
+function handleFile(file) {
+  if (!file) return;
+
+  const loadImageSrc = (src, isObjectUrl) => {
+    const nextImg = new Image();
+    nextImg.onload = () => {
+      if (currentObjectUrl && currentObjectUrl !== src) {
+        URL.revokeObjectURL(currentObjectUrl);
+      }
+      currentObjectUrl = isObjectUrl ? src : null;
+      img = nextImg;
+      offsetX = 0;
+      offsetY = 0;
+      scaleInput.value = 100;
+      scaleVal.textContent = '100%';
+      placeholder.style.display = 'none';
+      copyBtn.disabled = false;
+      canvas.classList.add('draggable');
+      upload.value = '';
+      draw();
+    };
+    nextImg.onerror = () => {
+      if (isObjectUrl) {
+        URL.revokeObjectURL(src);
+        upload.value = '';
+        showToast('無法讀取此圖片格式', true);
+      } else {
+        const fallbackUrl = URL.createObjectURL(file);
+        loadImageSrc(fallbackUrl, true);
+      }
+    };
+    nextImg.src = src;
+  };
+
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    loadImageSrc(ev.target.result, false);
+  };
+  reader.onerror = () => {
+    const fallbackUrl = URL.createObjectURL(file);
+    loadImageSrc(fallbackUrl, true);
+  };
+  reader.readAsDataURL(file);
+}
+
+upload.addEventListener('change', (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (file) handleFile(file);
+});
+
+box.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  box.classList.add('dragover');
+});
+box.addEventListener('dragleave', () => {
+  box.classList.remove('dragover');
+});
+box.addEventListener('drop', (e) => {
+  e.preventDefault();
+  box.classList.remove('dragover');
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (file) handleFile(file);
+});
+
+function draw() {
+  if (!img) return;
+  ctx.clearRect(0, 0, SIZE, SIZE);
+  const feather = parseInt(featherInput.value, 10) / 100;
+  const scale = parseInt(scaleInput.value, 10) / 100;
+  featherVal.textContent = featherInput.value + '%';
+  scaleVal.textContent = scaleInput.value + '%';
+
+  const r = SIZE / 2;
+
+  ctx.save();
+  if (feather === 0) {
+    ctx.beginPath();
+    ctx.arc(r, r, r, 0, Math.PI * 2);
+    ctx.fillStyle = '#000';
+    ctx.fill();
+  } else {
+    const innerR = Math.max(0, r * (1 - feather));
+    const grad = ctx.createRadialGradient(r, r, innerR, r, r, r);
+    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, SIZE, SIZE);
+  }
+
+  ctx.globalCompositeOperation = 'source-in';
+
+  const baseRatio = Math.max(SIZE / img.width, SIZE / img.height);
+  const drawW = img.width * baseRatio * scale;
+  const drawH = img.height * baseRatio * scale;
+  const x = (SIZE - drawW) / 2 + offsetX;
+  const y = (SIZE - drawH) / 2 + offsetY;
+
+  ctx.drawImage(img, x, y, drawW, drawH);
+  ctx.restore();
+}
+
+featherInput.addEventListener('input', draw);
+scaleInput.addEventListener('input', draw);
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!img || activePointerId !== null) return;
+  activePointerId = e.pointerId;
+  startX = e.clientX;
+  startY = e.clientY;
+  canvas.classList.add('dragging');
+  if (canvas.setPointerCapture) {
+    canvas.setPointerCapture(e.pointerId);
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (activePointerId !== e.pointerId || !canvas.clientWidth) return;
+  const ratio = SIZE / canvas.clientWidth;
+  offsetX += (e.clientX - startX) * ratio;
+  offsetY += (e.clientY - startY) * ratio;
+  startX = e.clientX;
+  startY = e.clientY;
+  draw();
+});
+
+function endDrag(e) {
+  if (activePointerId !== e.pointerId) return;
+  activePointerId = null;
+  canvas.classList.remove('dragging');
+}
+
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+copyBtn.addEventListener('click', () => {
+  if (!img) return;
+  if (!navigator.clipboard || !window.ClipboardItem) {
+    showToast('此瀏覽器不支援複製圖片', true);
+    return;
+  }
+
+  const blobPromise = new Promise((resolve, reject) => {
+    if (!canvas.toBlob) {
+      reject(new Error('toBlob unsupported'));
+      return;
+    }
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('Blob generation failed'));
+    }, 'image/png');
+  });
+
+  navigator.clipboard.write([
+    new ClipboardItem({ 'image/png': blobPromise })
+  ]).then(() => {
+    showCopySuccess();
+  }).catch(async () => {
+    try {
+      const blob = await blobPromise;
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'image/png': blob })
+      ]);
+      showCopySuccess();
+    } catch (err) {
+      showToast('複製失敗，請確認使用 HTTPS 網址開啟', true);
+    }
+  });
+});
+</script>
+</body>
+</html>
